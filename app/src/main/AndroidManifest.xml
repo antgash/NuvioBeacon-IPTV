@@ -91,6 +91,12 @@
             android:authorities="${applicationId}.launcherimg"
             android:exported="true" />
 
+        <!-- Lets home-screen launchers list Nuvio profiles and switch between them. See LauncherProfileProvider. -->
+        <provider
+            android:name=".core.profile.LauncherProfileProvider"
+            android:authorities="${applicationId}.launcher"
+            android:exported="true" />
+
         <receiver
             android:name=".core.sync.androidtv.TvChannelBootReceiver"
             android:exported="true">
