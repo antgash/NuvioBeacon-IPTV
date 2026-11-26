@@ -458,7 +458,9 @@ androidComponents {
         // Test builds (-PlivetvTestBuild=true) get their own ID, so they install next to the
         // real app instead of replacing it.
         val testBuild = (findProperty("livetvTestBuild") as String?)?.toBoolean() == true
-        if (!isPlaystore) variant.applicationId.set(if (testBuild) "com.nuvio.livetv.test" else "com.nuvio.livetv")
+        // beacon build: its own app id (BEACON_APP_ID), so it installs next to both Nuvio + IPTV and Nuvio Beacon.
+        val beaconAppId = System.getenv("BEACON_APP_ID")?.takeIf { it.isNotBlank() }
+        if (!isPlaystore) variant.applicationId.set(beaconAppId ?: if (testBuild) "com.nuvio.livetv.test" else "com.nuvio.livetv")
     }
     // Only the full flavor ships the in-app updater.
     onVariants(selector().withFlavor("distribution" to "full")) { variant ->
@@ -766,3 +768,19 @@ extra["dvrSdk"] = android.sdkDirectory.absolutePath
 extra["dvrNdk"] = android.ndkVersion
 extra["dvrMpvVersion"] = dvrMpvVersion
 apply(from = rootProject.file("native/dvr/android.gradle.kts"))
+
+// beacon fork build (set only by .github/workflows/beacon-build.yml): its own app id, version and update source,
+// so it installs next to official Nuvio and its updater follows the fork's releases.
+System.getenv("BEACON_APP_ID")?.takeIf { it.isNotBlank() }?.let { beaconAppId ->
+    android {
+        defaultConfig {
+            applicationId = beaconAppId
+            System.getenv("BEACON_VERSION_NAME")?.takeIf { it.isNotBlank() }?.let { versionName = it }
+            System.getenv("BEACON_VERSION_CODE")?.toIntOrNull()?.let { versionCode = it }
+            System.getenv("BEACON_UPDATE_REPO")?.takeIf { it.contains('/') }?.let { repo ->
+                buildConfigField("String", "GITHUB_OWNER", "\"${repo.substringBefore('/')}\"")
+                buildConfigField("String", "GITHUB_REPO", "\"${repo.substringAfter('/')}\"")
+            }
+        }
+    }
+}
