@@ -1,3 +1,5 @@
+> **This is Nuvio Beacon + IPTV:** Nuvio + IPTV with beacon launcher integration. See [BEACON.md](BEACON.md). The text below is Nuvio + IPTV's own README.
+
 <div align="center">
 
 # Nuvio + IPTV
