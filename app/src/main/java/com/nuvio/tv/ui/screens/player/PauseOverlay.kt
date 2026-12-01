@@ -2,7 +2,20 @@ package com.nuvio.tv.ui.screens.player
 
 import com.nuvio.tv.ui.theme.NuvioTheme
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.tv.material3.Border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +68,6 @@ import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.localizeEpisodeTitle
-import com.nuvio.tv.ui.util.toAbsoluteAlignment
 
 @Composable
 fun PauseOverlay(
@@ -85,7 +97,7 @@ fun PauseOverlay(
             start = NuvioTheme.spacing.huge,
             end = NuvioTheme.spacing.huge,
             top = 40.dp,
-            bottom = 120.dp
+            bottom = 32.dp
         ),
         topEndContent = {
             if (showClock) {
@@ -188,24 +200,10 @@ private fun PauseMetadataView(
                         onError = { logoFailed = true }
                     )
                 } else {
-                    Text(
-                        text = title,
-                        modifier = Modifier.align(title.contentTextDirection().toAbsoluteAlignment()),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    PauseFallbackTitle(title)
                 }
             } else {
-                Text(
-                    text = title,
-                    modifier = Modifier.align(title.contentTextDirection().toAbsoluteAlignment()),
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                PauseFallbackTitle(title)
             }
 
             if (!year.isNullOrBlank()) {
@@ -225,31 +223,28 @@ private fun PauseMetadataView(
 
             if (!episodeTitle.isNullOrBlank()) {
                 val context = LocalContext.current
-                Text(
+                AutoScrollLine(
                     text = episodeTitle.localizeEpisodeTitle(context),
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = NuvioTheme.spacing.md)
                 )
             }
 
             if (!description.isNullOrBlank()) {
-                Text(
+                AutoScrollParagraph(
                     text = description,
                     style = MaterialTheme.typography.bodyLarge.copy(
                         textDirection = description.contentTextDirection()
                     ),
                     color = NuvioTheme.colors.TextSecondary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = NuvioTheme.spacing.lg)
+                    visibleLines = 3,
+                    modifier = Modifier.padding(top = NuvioTheme.spacing.md)
                 )
             }
 
             if (cast.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
                     text = stringResource(R.string.pause_cast_label),
@@ -257,13 +252,13 @@ private fun PauseMetadataView(
                     color = NuvioTheme.colors.TextTertiary
                 )
 
-                Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     content = {
-                        items(cast.take(8)) { member ->
-                            CastChip(member = member, onClick = { onCastSelected(member) })
+                        items(mergeCastCredits(cast).take(8)) { member ->
+                            CastHeadshot(member = member, onClick = { onCastSelected(member) })
                         }
                     }
                 )
@@ -272,27 +267,199 @@ private fun PauseMetadataView(
     }
 }
 
+// beacon: title shown as text when there's no logo art. One slightly smaller
+// line (instead of two big ones) so the cast row always fits; a title that's
+// still too long scrolls like the episode title.
 @Composable
-private fun CastChip(
+private fun PauseFallbackTitle(title: String) {
+    AutoScrollLine(
+        text = title,
+        style = MaterialTheme.typography.headlineMedium.copy(
+            fontWeight = FontWeight.SemiBold,
+            textDirection = title.contentTextDirection()
+        ),
+        color = Color.White
+    )
+}
+
+// beacon: one line of text. If it doesn't fit, it waits, slides left until the
+// end is visible, holds, then jumps back to the start and repeats.
+@Composable
+private fun AutoScrollLine(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.CenterStart
+) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val distance = scroll.maxValue
+    LaunchedEffect(text, distance) {
+        scroll.scrollTo(0)
+        if (distance <= 0 || distance == Int.MAX_VALUE) return@LaunchedEffect
+        val durationMs = (distance / density.density * 25f).toInt().coerceIn(1_500, 15_000)
+        while (true) {
+            delay(2_500)
+            scroll.animateScrollTo(distance, tween(durationMs, easing = LinearEasing))
+            delay(2_000)
+            scroll.scrollTo(0)
+        }
+    }
+    // Text that fits sits at [alignment]; text that doesn't fills the width
+    // and scrolls.
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = alignment
+    ) {
+        Text(
+            text = text,
+            style = style,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.horizontalScroll(scroll, enabled = false)
+        )
+    }
+}
+
+// beacon: shows [visibleLines] lines. Longer text slowly scrolls up to the end,
+// holds, eases back to the top and repeats.
+@Composable
+private fun AutoScrollParagraph(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    visibleLines: Int,
+    modifier: Modifier = Modifier
+) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val lineHeight = if (style.lineHeight.isSp) style.lineHeight else 24.sp
+    val maxHeight = with(density) { lineHeight.toDp() } * visibleLines
+    val distance = scroll.maxValue
+    LaunchedEffect(text, distance) {
+        scroll.scrollTo(0)
+        if (distance <= 0 || distance == Int.MAX_VALUE) return@LaunchedEffect
+        val durationMs = (distance / density.density * 80f).toInt().coerceIn(2_000, 30_000)
+        while (true) {
+            delay(5_000)
+            scroll.animateScrollTo(distance, tween(durationMs, easing = LinearEasing))
+            delay(4_000)
+            scroll.animateScrollTo(0, tween(600))
+        }
+    }
+    Text(
+        text = text,
+        style = style,
+        color = color,
+        modifier = modifier
+            .heightIn(max = maxHeight)
+            .verticalScroll(scroll, enabled = false)
+    )
+}
+
+// beacon: one headshot per person. Someone credited more than once (say as
+// writer, director and a character) is shown once, with every role joined
+// by "/" under the photo. Crew roles come first, then character names.
+private val crewRoleOrder = listOf("creator", "writer", "director")
+
+private fun mergeCastCredits(cast: List<MetaCastMember>): List<MetaCastMember> {
+    val groups = LinkedHashMap<String, MutableList<MetaCastMember>>()
+    for (member in cast) {
+        val key = member.tmdbId?.let { "id:$it" } ?: "name:${member.name.trim().lowercase()}"
+        groups.getOrPut(key) { mutableListOf() }.add(member)
+    }
+    return groups.values.map { credits ->
+        if (credits.size == 1) return@map credits.first()
+        val roles = credits.mapNotNull { it.character?.trim()?.takeIf(String::isNotEmpty) }
+            .distinctBy { it.lowercase() }
+        val (crew, characters) = roles.partition { it.lowercase() in crewRoleOrder }
+        val ordered = crew.sortedBy { crewRoleOrder.indexOf(it.lowercase()) } + characters
+        credits.first().copy(
+            character = ordered.joinToString("/").ifEmpty { null },
+            photo = credits.firstNotNullOfOrNull { it.photo?.takeIf(String::isNotBlank) },
+            tmdbId = credits.firstNotNullOfOrNull { it.tmdbId }
+        )
+    }
+}
+
+// beacon: round headshot with name and character under it (replaces the
+// name-only chip). Actors with no photo get the bundled silhouette.
+@Composable
+private fun CastHeadshot(
     member: MetaCastMember,
     onClick: () -> Unit
 ) {
-    Card(
-        onClick = onClick,
-        colors = CardDefaults.colors(
-            containerColor = Color.White.copy(alpha = 0.1f),
-            focusedContainerColor = Color.White.copy(alpha = 0.18f)
-        ),
-        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.md))
+    val placeholder = painterResource(R.drawable.cast_placeholder)
+    Column(
+        modifier = Modifier.width(92.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Card(
+            onClick = onClick,
+            modifier = Modifier.size(68.dp),
+            shape = CardDefaults.shape(shape = CircleShape),
+            colors = CardDefaults.colors(
+                containerColor = Color.White.copy(alpha = 0.1f),
+                focusedContainerColor = Color.White.copy(alpha = 0.18f)
+            ),
+            border = CardDefaults.border(
+                border = Border(
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                    shape = CircleShape
+                ),
+                focusedBorder = Border(
+                    border = BorderStroke(3.dp, Color.White),
+                    shape = CircleShape
+                )
+            ),
+            scale = CardDefaults.scale(focusedScale = 1.08f)
+        ) {
+            AsyncImage(
+                model = if (member.photo.isNullOrBlank()) {
+                    null
+                } else {
+                    ImageRequest.Builder(LocalContext.current)
+                        .data(member.photo)
+                        .crossfade(true)
+                        .build()
+                },
+                contentDescription = member.name,
+                placeholder = placeholder,
+                error = placeholder,
+                fallback = placeholder,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+            )
+        }
+
         Text(
             text = member.name,
-            style = MaterialTheme.typography.bodyMedium,
+            // Tighter line height so a wrapped first/last name reads as one name.
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.Medium,
+                lineHeight = 17.sp
+            ),
             color = Color.White,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center,
+            // A name too long for one line wraps between first and last name.
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp)
         )
+
+        if (!member.character.isNullOrBlank()) {
+            // One line; roles that don't fit scroll like long episode titles.
+            AutoScrollLine(
+                text = member.character,
+                style = MaterialTheme.typography.bodySmall,
+                color = NuvioTheme.colors.TextTertiary,
+                alignment = Alignment.Center
+            )
+        }
     }
 }
 

@@ -13,6 +13,9 @@ The same beacon integration as Nuvio Beacon:
 - **Collections:** beacon's streaming row can show a profile's collections and open a folder directly.
 - **Badges:** the Slate badge pack when a profile has no badge link, with beacon's Badges switch.
 - **Trakt:** sign-in with only a client ID.
+- **Pause screen:** round cast headshots (one per person, with all their roles), long names wrapping onto two lines, and long roles, episode titles and the synopsis (up to 3 lines) scrolling gently instead of being cut off. A title with no logo shows on one line.
+
+<div align="center"><img src="beacon-docs/pause-screen.jpg" alt="The pause screen with round cast headshots" width="800" /></div>
 
 ## Updates
 
