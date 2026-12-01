@@ -20,6 +20,6 @@ The same beacon integration as Nuvio Beacon:
 
 Always-newest link: `https://github.com/antgash/NuvioBeacon-IPTV/releases/latest/download/nuvio-beacon-iptv.apk`
 
-Secrets (same values as NuvioTVbeacon): `BEACON_KEYSTORE_BASE64`, `BEACON_KEYSTORE_PASSWORD` (required), and optionally `TMDB_API_KEY`, `TRAKT_CLIENT_ID`, `SIMKL_CLIENT_ID`, `MDBLIST_CLIENT_ID`.
+Secrets: `BEACON_KEYSTORE_PASSWORD` (required: a long passphrase; the first release makes the signing key, locks it with it and saves it as `keystore/nuvio-beacon-iptv.jks`, and every update needs the same passphrase), and optionally `TMDB_API_KEY` (cast and crew pages), `TRAKT_CLIENT_ID` (Trakt sign-in), `SIMKL_CLIENT_ID`, `MDBLIST_CLIENT_ID`.
 
 Licence: GPL v3, as Nuvio + IPTV and Nuvio. The OpenVPN 2 corresponding source is attached to every release.

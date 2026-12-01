@@ -172,11 +172,30 @@ jobs:
             echo "CI_USE_DEBUG_SIGNING=true" >> "$GITHUB_ENV"
             exit 0
           fi
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
-            echo "::error::Add the BEACON_KEYSTORE_BASE64 and BEACON_KEYSTORE_PASSWORD secrets first (same as NuvioTVbeacon)."
+          # Signing key. Only BEACON_KEYSTORE_PASSWORD is needed: the first release makes a key locked with that
+          # password and saves it in the repo (keystore/nuvio-beacon-iptv.jks); without the password it is useless.
+          # A BEACON_KEYSTORE_BASE64 secret (an existing keystore) is used instead when set.
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add a BEACON_KEYSTORE_PASSWORD secret first: a long passphrase only you know. Keep it safe; updates need the same one."
             exit 1
           fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/beacon.jks"
+          KS=keystore/nuvio-beacon-iptv.jks
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/beacon.jks"
+          elif git cat-file -e "origin/main:$KS" 2>/dev/null || git cat-file -e "HEAD:$KS" 2>/dev/null; then
+            git show "HEAD:$KS" > "$RUNNER_TEMP/beacon.jks"
+          else
+            echo "No signing key yet: making one and saving it to main."
+            keytool -genkeypair -keystore "$RUNNER_TEMP/beacon.jks" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEYSTORE_PASSWORD" -alias beacon -keyalg RSA -keysize 4096 -validity 36500 \
+              -dname "CN=Nuvio Beacon IPTV, O=beacon" >/dev/null
+            git worktree add -q --detach "$RUNNER_TEMP/keyrepo" origin/main
+            mkdir -p "$RUNNER_TEMP/keyrepo/keystore"
+            cp "$RUNNER_TEMP/beacon.jks" "$RUNNER_TEMP/keyrepo/$KS"
+            git -C "$RUNNER_TEMP/keyrepo" add "$KS"
+            git -C "$RUNNER_TEMP/keyrepo" commit -q -m "Signing key for releases (locked with the BEACON_KEYSTORE_PASSWORD secret)"
+            git -C "$RUNNER_TEMP/keyrepo" push -q origin HEAD:main
+          fi
           # Version code: Nuvio's code x 10000 + their fork build x 100 + ours, so every build upgrades the last.
           UP_CODE=$(grep -m1 -oP '^\s*versionCode = \K\d+' app/build.gradle.kts)
           BASE=$(grep -m1 -oP '^\s*versionName = "\K[^"]+' app/build.gradle.kts)
