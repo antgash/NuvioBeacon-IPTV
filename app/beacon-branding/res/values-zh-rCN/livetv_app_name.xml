@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- beacon build: the launcher name, so it can sit next to Nuvio + IPTV and Nuvio Beacon. Release builds with BEACON_APP_ID only. -->
+<resources>
+    <string name="app_name" translatable="false">Nuvio Beacon + IPTV</string>
+</resources>
