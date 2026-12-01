@@ -1,0 +1,256 @@
+name: Build Nuvio Beacon + IPTV
+
+# Follows Nuvio + IPTV's releases (homelessbrian/NuvioPlusIPTV). For each new one it merges their release
+# into this repo's `main` (which holds our beacon changes on top of their code), builds signed APKs and
+# publishes them here, where the app's built-in updater and beacon look. Release name:
+# "<their version>+beacon.<n>", for example 1.2.0-beta.4.3+beacon.1.
+#
+# A push to any other branch only checks that it builds (debug-signed APKs kept as a workflow artifact).
+on:
+  schedule:
+    - cron: "47 */6 * * *"   # every 6 hours
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: "Build again even if nothing changed (bumps the beacon build number)"
+        type: boolean
+        default: false
+  push:
+    branches-ignore: [main]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: beacon-build-${{ github.event_name == 'push' && github.ref || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  UPSTREAM: homelessbrian/NuvioPlusIPTV
+  BEACON_APP_ID: com.nuvio.tv.beacon.iptv
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - name: Pick the Nuvio + IPTV release to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild || false }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            echo 'targets=[{"tag":"","version":"","n":0,"check":true}]' >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          gh api "repos/$UPSTREAM/releases?per_page=30" > upstream.json
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > ours.json
+          MAIN_SHA=$MAIN_SHA python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          # Their release tags look like 1.2.0-beta.4.3 or 1.2.1-livetv.2; "downloader" is a fixed link, not a version.
+          ok = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
+          up = [r for r in json.load(open("upstream.json")) if not r["draft"] and ok.match(r["tag_name"])]
+          if not up:
+              print("targets=[]"); raise SystemExit
+          tag = max(up, key=lambda r: r["published_at"])["tag_name"]
+          ours = json.load(open("ours.json"))
+          mine = [o for o in ours if o["tag_name"].startswith(tag + "+beacon.")]
+          nums = [int(o["tag_name"].rsplit(".", 1)[1]) for o in mine if o["tag_name"].rsplit(".", 1)[1].isdigit()]
+          built = any(os.environ["MAIN_SHA"] in (o.get("body") or "") for o in mine)
+          if built and os.environ.get("REBUILD") != "true":
+              print("targets=[]"); raise SystemExit
+          n = (max(nums) if nums else 0) + 1
+          print("targets=" + json.dumps([{"tag": tag, "version": f"{tag}+beacon.{n}", "n": n, "check": False}]))
+          PY
+          cat "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift || true
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.target.check && github.ref || 'main' }}
+          fetch-depth: ${{ matrix.target.check && 1 || 0 }}
+
+      - name: Merge Nuvio + IPTV ${{ matrix.target.tag }}
+        id: apply
+        if: ${{ !matrix.target.check }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "main_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          TAG="${{ matrix.target.tag }}"
+          git fetch --quiet --no-tags "https://github.com/$UPSTREAM.git" "refs/tags/$TAG:refs/tags/up-$TAG"
+          if ! git merge --no-edit "up-$TAG" -m "Merge Nuvio + IPTV $TAG"; then
+            # Their own release workflows stay out of this repo, so a change to one of them is not a real clash.
+            git diff --name-only --diff-filter=U | grep '^\.github/workflows/' | xargs -r git rm -q
+            if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+              git diff --name-only --diff-filter=U
+              git merge --abort || true
+              echo "conflict=true" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            git commit -q --no-edit
+          fi
+
+      - name: Report a clash with Nuvio + IPTV's changes
+        if: failure() && steps.apply.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="beacon build: our changes clash with Nuvio + IPTV ${{ matrix.target.tag }}"
+          if gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number' 2>/dev/null | grep -q .; then
+            echo "Already reported."; exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+            --body "Merging Nuvio + IPTV ${{ matrix.target.tag }} into \`main\` hit a conflict, so no build was published. The previous build keeps working. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            || echo "Couldn't open an issue."
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: vpn-android/native/go.sum
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Make sure CMake 3.22.1 is installed
+        run: |
+          if [ ! -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "cmake;3.22.1"
+          fi
+
+      - name: Settings and signing key
+        env:
+          CHECK: ${{ matrix.target.check }}
+          KEYSTORE_BASE64: ${{ secrets.BEACON_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.BEACON_KEYSTORE_PASSWORD }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY || secrets.TMDB_KEY }}
+          IMDB_RATINGS_API_BASE_URL: ${{ secrets.IMDB_RATINGS_API_BASE_URL }}
+          IMDB_TAPFRAME_API_BASE_URL: ${{ secrets.IMDB_TAPFRAME_API_BASE_URL }}
+          GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+        run: |
+          # Nuvio's public server settings for third-party clients: https://nuvio.tv/docs/server-api#publishable-key
+          {
+            echo "NUVIO_SUPABASE_URL=https://api.nuvio.tv"
+            echo "NUVIO_SUPABASE_ANON_KEY=sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"
+            echo "AVATAR_PUBLIC_BASE_URL=https://api.nuvio.tv/storage/v1/object/public/avatars"
+            echo "TRAKT_REDIRECT_URI=urn:ietf:wg:oauth:2.0:oob"
+            echo "INTRODB_API_URL=https://api.introdb.app/"
+            for k in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID MDBLIST_CLIENT_ID TMDB_API_KEY \
+                     IMDB_RATINGS_API_BASE_URL IMDB_TAPFRAME_API_BASE_URL GOOGLE_DRIVE_CLIENT_ID GOOGLE_DRIVE_CLIENT_SECRET; do
+              v=$(printf '%s' "${!k}" | tr -d '\r\n[:space:]')
+              if [ -n "$v" ]; then echo "$k=$v"; echo "Using $k" >&2; else echo "No $k secret" >&2; fi
+            done
+          } > local.properties
+          cp local.properties local.dev.properties
+          if [ "$CHECK" = true ]; then
+            # Branch check: same app id and name, debug-signed, nothing published.
+            echo "CI_USE_DEBUG_SIGNING=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          # Signing key. Only BEACON_KEYSTORE_PASSWORD is needed: the first release makes a key locked with that
+          # password and saves it in the repo (keystore/nuvio-beacon-iptv.jks); without the password it is useless.
+          # A BEACON_KEYSTORE_BASE64 secret (an existing keystore) is used instead when set.
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add a BEACON_KEYSTORE_PASSWORD secret first: a long passphrase only you know. Keep it safe; updates need the same one."
+            exit 1
+          fi
+          KS=keystore/nuvio-beacon-iptv.jks
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/beacon.jks"
+          elif git cat-file -e "origin/main:$KS" 2>/dev/null || git cat-file -e "HEAD:$KS" 2>/dev/null; then
+            git show "HEAD:$KS" > "$RUNNER_TEMP/beacon.jks"
+          else
+            echo "No signing key yet: making one and saving it to main."
+            keytool -genkeypair -keystore "$RUNNER_TEMP/beacon.jks" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEYSTORE_PASSWORD" -alias beacon -keyalg RSA -keysize 4096 -validity 36500 \
+              -dname "CN=Nuvio Beacon IPTV, O=beacon" >/dev/null
+            git worktree add -q --detach "$RUNNER_TEMP/keyrepo" origin/main
+            mkdir -p "$RUNNER_TEMP/keyrepo/keystore"
+            cp "$RUNNER_TEMP/beacon.jks" "$RUNNER_TEMP/keyrepo/$KS"
+            git -C "$RUNNER_TEMP/keyrepo" add "$KS"
+            git -C "$RUNNER_TEMP/keyrepo" commit -q -m "Signing key for releases (locked with the BEACON_KEYSTORE_PASSWORD secret)"
+            git -C "$RUNNER_TEMP/keyrepo" push -q origin HEAD:main
+          fi
+          # Version code: Nuvio's code x 10000 + their fork build x 100 + ours, so every build upgrades the last.
+          UP_CODE=$(grep -m1 -oP '^\s*versionCode = \K\d+' app/build.gradle.kts)
+          BASE=$(grep -m1 -oP '^\s*versionName = "\K[^"]+' app/build.gradle.kts)
+          TAG="${{ matrix.target.tag }}"
+          THEIRS=0
+          if [[ "$TAG" == "$BASE."* ]]; then THEIRS="${TAG#"$BASE."}"; elif [[ "$TAG" =~ -livetv\.([0-9]+)$ ]]; then THEIRS="${BASH_REMATCH[1]}"; fi
+          [[ "$THEIRS" =~ ^[0-9]+$ ]] || THEIRS=0
+          {
+            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/beacon.jks"
+            echo "NUVIO_RELEASE_KEY_ALIAS=beacon"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "BEACON_VERSION_NAME=${{ matrix.target.version }}"
+            echo "BEACON_VERSION_CODE=$(( UP_CODE * 10000 + THEIRS * 100 + ${{ matrix.target.n }} ))"
+            echo "BEACON_UPDATE_REPO=$GITHUB_REPOSITORY"
+          } >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.updater.*' :app:assembleFullRelease --stacktrace
+
+      - name: Keep the check build
+        if: ${{ matrix.target.check }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-apks-debug-signed
+          path: app/build/outputs/apk/full/release/*arm*.apk
+          retention-days: 5
+
+      - name: OpenVPN 2 corresponding source (GPL)
+        if: ${{ !matrix.target.check }}
+        run: python3 vpn-android/ci/package-openvpn2-sources.py --output openvpn2-corresponding-source.tar.gz
+
+      - name: Publish the release
+        if: ${{ !matrix.target.check }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="${{ matrix.target.version }}"
+          mapfile -t apks < <(find app/build/outputs/apk/full/release -maxdepth 1 -name '*.apk' | sort)
+          [ ${#apks[@]} -gt 0 ] || { echo "No APKs were built" >&2; exit 1; }
+          # A fixed name too, for a Downloader code: .../releases/latest/download/nuvio-beacon-iptv.apk
+          cp app/build/outputs/apk/full/release/app-full-universal-release.apk nuvio-beacon-iptv.apk
+          # The tag goes on main (the merge with their release is only made inside this run).
+          gh release create "$VER" "${apks[@]}" nuvio-beacon-iptv.apk openvpn2-corresponding-source.tar.gz \
+            --repo "$GITHUB_REPOSITORY" --target "${{ steps.apply.outputs.main_sha }}" --latest --title "Nuvio Beacon + IPTV $VER" \
+            --notes "Nuvio + IPTV ${{ matrix.target.tag }} with beacon's changes (main ${{ steps.apply.outputs.main_sha }}). Installs next to Nuvio + IPTV and Nuvio Beacon as $BEACON_APP_ID."
+
+      - name: Keep the newest 8 releases
+        if: ${{ !matrix.target.check }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[8:][].tagName' | while read -r t; do
+            gh release delete "$t" --repo "$GITHUB_REPOSITORY" -y --cleanup-tag || true
+          done
