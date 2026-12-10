@@ -53,8 +53,7 @@ class LauncherContinueWatchingRefresher @Inject constructor(
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val metaRepository: MetaRepository,
     private val cwEnrichmentCache: ContinueWatchingEnrichmentCache,
-    private val channelSyncService: Lazy<AndroidTvChannelSyncService>,
-    private val traktProgress: com.nuvio.tv.data.repository.TraktProgressService
+    private val channelSyncService: Lazy<AndroidTvChannelSyncService>
 ) {
     companion object {
         private const val TAG = "LauncherCwRefresh"
@@ -101,11 +100,6 @@ class LauncherContinueWatchingRefresher @Inject constructor(
         }
     }
 
-    private suspend fun traktSourced(profileId: Int): Boolean = runCatching {
-        traktSettingsDataStore.getWatchProgressSource(profileId) ==
-            com.nuvio.tv.data.local.WatchProgressSource.TRAKT
-    }.getOrDefault(false)
-
     private suspend fun refresh(reason: String, force: Boolean) {
         withTimeoutOrNull(5_000L) { profileManager.activeProfileReady.first { it } } ?: return
         val profileId = profileManager.activeProfileId.value
@@ -116,14 +110,9 @@ class LauncherContinueWatchingRefresher @Inject constructor(
         // Forced (beacon saw the TV wake): ask the trackers afresh, past MDBList's and Simkl's
         // 15-minute wait for automatic checks, so progress from another TV shows straight away.
         val intent = if (force) TrackingRefreshIntent.USER_INITIATED else TrackingRefreshIntent.AUTOMATIC
-        // Trakt's refresh only signals its poll loop and returns before anything is fetched, so wait
-        // for that fetch to finish; otherwise the row is rebuilt from the progress it had before.
-        val traktDoneBefore = traktProgress.refreshesDone.value
+        // Since Nuvio 1.2.0-beta.6 Trakt's refresh syncs its snapshot before returning, so this waits
+        // for every tracker's fetch (Trakt included) and the row is rebuilt from fresh progress.
         runCatching { trackingRefresh.refreshConnected(intent) }
-        if (traktSourced(profileId)) {
-            val done = withTimeoutOrNull(15_000L) { traktProgress.refreshesDone.first { it > traktDoneBefore } }
-            Log.d(TAG, "Trakt fetch ${if (done != null) "finished" else "still running after 15s"}")
-        }
         val loaded = withTimeoutOrNull(20_000L) {
             watchProgressRepository.observeRemoteProgressLoaded().first { it }
         } ?: false

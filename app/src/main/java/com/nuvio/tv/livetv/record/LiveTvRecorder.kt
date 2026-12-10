@@ -67,6 +67,8 @@ class LiveTvRecorder @Inject constructor(
     private val jobs = ConcurrentHashMap<String, Job>()
     private val recordingIds = AtomicLong()
     private val stopRequested = ConcurrentHashMap.newKeySet<String>()
+    /** Deleted by hand: when their job ends, their folder isn't written again (saving would make it again). */
+    private val deletedIds = ConcurrentHashMap.newKeySet<String>()
     /** Ended here because the job didn't stop in time: when the job does end, it just goes quietly. */
     private val forced = ConcurrentHashMap.newKeySet<String>()
     /** Why a recording was stopped by the app (storage ran out, network folder full…), kept for its end. */
@@ -109,6 +111,7 @@ class LiveTvRecorder @Inject constructor(
         })
     internal val optimization: StateFlow<RecordingHevcQueue.State?> get() = optimizationWorker.state
     internal fun cancelOptimization(id: String) = optimizationWorker.cancel(id)
+    internal fun dismissOptimization(shown: RecordingHevcQueue.State) = optimizationWorker.dismiss(shown)
 
     private fun recordingOptimizationBusy(rec: LiveTvRecording): Boolean =
         jobs.isNotEmpty() || forced.isNotEmpty() || _recordings.value.any { it.isRecording } || _move.value != null ||
@@ -171,7 +174,7 @@ class LiveTvRecorder @Inject constructor(
 
     /** The recording running on [channelKey] on this TV, if any. */
     fun activeFor(channelKey: String): LiveTvRecording? =
-        _recordings.value.firstOrNull { it.channelKey == channelKey && it.isRecording && !it.fromOtherTv }
+        _recordings.value.firstOrNull { it.channelKey == com.nuvio.tv.livetv.model.ChannelPlacement.baseKeyOf(channelKey) && it.isRecording && !it.fromOtherTv }
 
     /** Checks the network folder for other TVs' recordings now (the Recordings page opened). */
     fun refreshLibrary() {
@@ -213,7 +216,7 @@ class LiveTvRecorder @Inject constructor(
         if (storage.id != settings.recordingStorage) {
             LiveTvNotice.show(
                 if (settings.recordingStorage == NetworkFolderStore.STORAGE_ID) "The network folder isn't set up, so \"$title\" is saved to this device"
-                else if (DriveFolders.isFolderId(settings.recordingStorage) && !DriveFolders.hasAccess()) "The app no longer has access to the folder for recordings, so \"$title\" is saved to this device"
+                else if (DriveFolders.isFolderId(settings.recordingStorage) && !DriveFolders.hasAccess(context)) "The app no longer has access to the folder for recordings, so \"$title\" is saved to this device"
                 else "The drive for recordings isn't plugged in, so \"$title\" is saved to this device"
             )
         }
@@ -288,7 +291,7 @@ class LiveTvRecorder @Inject constructor(
             LiveTvNotice.show("Couldn't start recording \"$title\": $problem")
             val failedAt = System.currentTimeMillis()
             val failed = LiveTvRecording(
-                id = "rec$failedAt", channelKey = channel.key, channelName = channel.name, channelLogo = channel.logo,
+                id = "rec$failedAt", channelKey = com.nuvio.tv.livetv.model.ChannelPlacement.baseKeyOf(channel.key), channelName = channel.name, channelLogo = channel.logo,
                 title = title, episode = episode, description = description,
                 programStartMs = programStartMs, programStopMs = programStopMs,
                 startedAtMs = failedAt, stopAtMs = stopAtMs, dir = "", seriesId = seriesId,
@@ -303,7 +306,8 @@ class LiveTvRecorder @Inject constructor(
         val toNetwork = prepared.toNetwork
         val rec = LiveTvRecording(
             id = id,
-            channelKey = channel.key,
+            // Recordings belong to the original channel, whichever spot they were started from.
+            channelKey = com.nuvio.tv.livetv.model.ChannelPlacement.baseKeyOf(channel.key),
             channelName = channel.name,
             channelLogo = channel.logo,
             title = title,
@@ -413,12 +417,13 @@ class LiveTvRecorder @Inject constructor(
     /** Deletes a recording (stopping it first if it's still going). */
     @Synchronized
     fun delete(id: String) {
-        optimizationWorker.cancel(id)
+        optimizationWorker.forget(id)
         val target = _recordings.value.firstOrNull { it.id == id }
         if (target?.fromOtherTv == true && target.isRecording) {
             LiveTvNotice.show("That's still being recorded on another TV: delete it once it's finished")
             return
         }
+        if (jobs.containsKey(id)) deletedIds += id
         if (target?.fromOtherTv != true) stop(id)
         RecordingResume.clear(context, id)
         val rec = _recordings.value.firstOrNull { it.id == id }
@@ -1045,7 +1050,16 @@ class LiveTvRecorder @Inject constructor(
                     else if (byHand) "Stopped before anything was recorded"
                     else (problem ?: "Nothing could be recorded from this channel")
                 )
-                if (_recordings.value.any { it.id == done.id }) { save(done); update(done); optimizationWorker.request(done) }
+                // Its final state is written whenever its folder is still there, even if the list
+                // lost it while it recorded: skipping that left info.json saying "recording", and the
+                // next start treated it as cut off by a crash. A recording deleted by hand stays gone.
+                val listed = _recordings.value.any { it.id == done.id }
+                val keep = done.id !in deletedIds && File(done.dir).isDirectory
+                if (keep) {
+                    save(done); update(done); optimizationWorker.request(done)
+                    if (!listed) com.nuvio.tv.livetv.model.LiveTvLoadReport.add("Recording \"${done.title}\" had dropped out of the list while it recorded: its final state is saved and it's listed again")
+                }
+                deletedIds.remove(done.id)
                 jobs.remove(rec.id)
                 optimizationWorker.changed()
                 stopRequested.remove(rec.id)
@@ -1156,12 +1170,23 @@ class LiveTvRecorder @Inject constructor(
         var am = audio?.fetch()
         if (vm.encrypted || am?.encrypted == true) return "This channel is encrypted and can't be recorded"
         var masterWritten = false
+        var masterHasAudio = false
         fun writePlaylists(ended: Boolean) {
             if (audio == null) { video.write(playlist, ended); return }
-            if (video.saved.isEmpty() || audio.saved.isEmpty()) return
-            audio.write(audioFile, ended)
+            // The picture plays on its own: a channel whose sound track is late or broken still
+            // gets a playable recording (before, nothing was written until both had a piece, and
+            // Watch said it couldn't be played for the whole recording). The sound is added to
+            // the master as soon as it has a piece.
+            if (video.saved.isEmpty()) return
+            val hasAudio = audio.saved.isNotEmpty()
+            if (hasAudio) audio.write(audioFile, ended)
             video.write(videoFile, ended)
-            if (!masterWritten) { hls.writeMaster(playlist, choice!!, videoFile.name, audioFile.name); masterWritten = true }
+            if (!masterWritten || masterHasAudio != hasAudio) {
+                if (hasAudio) hls.writeMaster(playlist, choice!!, videoFile.name, audioFile.name)
+                else hls.writeVideoMaster(playlist, choice!!, videoFile.name)
+                masterWritten = true
+                masterHasAudio = hasAudio
+            }
         }
         // Catch-up to the network folder: before each piece, wait while too much is still to go
         // across (the pieces saved so far are listed first, so they can be sent meanwhile).

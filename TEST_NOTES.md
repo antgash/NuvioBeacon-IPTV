@@ -9,14 +9,16 @@ headings as changes land on dev. Typing in the box uses the box instead and leav
 
 ## Live TV
 
+- Channels matched by hand (Assign EPG) to another playlist's built-in guide now keep that guide when syncing between the TV and phone apps
+
 ## Rewind Anytime
 
 ## Recordings
-- Recordings row on Home: the top of the screen shows the show's full details (backdrop, logo, description, genres, rating); a recorded show's folder card now shows the show's description
+
 
 ## Sports
 
 
 ## Other
-- Downloaded row on Home: the top of the screen now shows the movie or show's backdrop, logo, description and details like other rows
-- Opening a show's folder from the Downloaded or Recordings row on Home: Back from the folder goes straight back to Home
+
+- Hold OK on Favorites or one of your own groups: new "Sort by name (A–Z)" puts that list in A–Z order (you can still move channels afterwards)
