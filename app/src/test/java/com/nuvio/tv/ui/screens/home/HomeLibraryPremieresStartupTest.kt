@@ -215,7 +215,8 @@ class HomeLibraryPremieresStartupTest {
             serverCatalog = mockk(relaxed = true),
             calendarRepository = calendarRepository,
             trailerPlayerPool = mockk(relaxed = true),
-            backgroundTrailerController = mockk(relaxed = true)
+            backgroundTrailerController = mockk(relaxed = true),
+            homeLiveRows = mockk(relaxed = true)
         )
         viewModel.startupGracePeriodActive = false
         viewModel.currentTmdbSettings = TmdbSettings(enabled = false)
