@@ -94,7 +94,7 @@ internal fun Modifier.multiviewBackdrop(backdrop: String): Modifier {
 internal fun Modifier.multiviewPanel(level: String, shape: Shape = MultiviewPanelShape): Modifier =
     glass(glassColor(level), shape)
 
-/** A small button in a Multiview header: Sports' card frame, accent edge when [selected]. */
+/** A small button in a Multiview header: Sports' card frame, filled with the theme colour when [selected]. */
 @Composable
 internal fun MultiviewChip(
     text: String,
@@ -107,10 +107,16 @@ internal fun MultiviewChip(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val color = if (enabled) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary
+    // Picked: filled with the theme colour. Only the remote's highlight is an outline.
+    val color = when {
+        selected -> NuvioTheme.colors.OnSecondary
+        enabled -> NuvioTheme.colors.TextPrimary
+        else -> NuvioTheme.colors.TextSecondary
+    }
     Row(
         modifier.onFocusChanged { focused = it.isFocused }
-            .sportsFrame(focused, playing = selected, accent = NuvioTheme.colors.Secondary, radius = 8.dp)
+            .sportsFrame(focused, accent = NuvioTheme.colors.Secondary, radius = 8.dp,
+                background = if (selected) NuvioTheme.colors.Secondary else SportsLook.Card)
             .semantics { if (!enabled) disabled() }
             .clickable { if (enabled) onClick() }
             .padding(horizontal = 11.dp, vertical = 5.dp),
@@ -193,10 +199,14 @@ internal fun MultiviewPane(
         if (pane.player != null) {
             // Panes are drawn like the rest of the screen, which shows a picture on every box (some
             // have only one or two video windows, so other panes played sound over black). Only
-            // boxes known to show several video windows use those; see MultiviewVideoWindows.
-            // The kind is fixed when the view is made, so a change makes a new one.
-            androidx.compose.runtime.key(pane.inVideoWindow) {
-                val layout = if (pane.inVideoWindow) R.layout.live_tv_surface_player_view else R.layout.live_tv_texture_player_view
+            // boxes known to show several video windows use those; see MultiviewVideoWindows. HDR
+            // panes are the exception: taken full screen they always use a video window (only one
+            // picture is visible then, and the TV's HDR handling stops them looking dark), and in
+            // the grid they may when the session says so (a guarded trial, or a box that passed
+            // one); see UiPolicy. The kind is fixed when the view is made, so a change makes a new one.
+            val useWindow = multiviewPaneUsesVideoWindow(pane.inVideoWindow, fullScreen, pane.isHdr, pane.gridWindow)
+            androidx.compose.runtime.key(useWindow) {
+                val layout = if (useWindow) R.layout.live_tv_surface_player_view else R.layout.live_tv_texture_player_view
                 AndroidView(
                     factory = { context ->
                         (LayoutInflater.from(context).inflate(layout, null) as PlayerView).apply {
@@ -214,7 +224,7 @@ internal fun MultiviewPane(
                     update = {
                         if (it.player !== pane.player) it.player = pane.player
                         it.videoSurfaceView?.visibility =
-                            if (hideVideo && pane.inVideoWindow) android.view.View.INVISIBLE else android.view.View.VISIBLE
+                            if (hideVideo && useWindow) android.view.View.INVISIBLE else android.view.View.VISIBLE
                     },
                     onRelease = { it.player = null }
                 )

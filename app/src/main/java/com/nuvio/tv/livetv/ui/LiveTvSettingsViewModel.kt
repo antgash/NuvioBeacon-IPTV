@@ -132,6 +132,14 @@ class LiveTvSettingsViewModel @Inject constructor(
         viewModelScope.launch { prefs.updateSettings(transform) }
     }
 
+    /** Picking a channel sort: Favorites and your own groups follow it again, even if you'd arranged them by hand. */
+    fun setChannelSort(sort: com.nuvio.tv.livetv.model.ChannelSort) {
+        viewModelScope.launch {
+            prefs.updateSettings { it.copy(channelSort = sort) }
+            prefs.clearOwnOrder()
+        }
+    }
+
     /** "Hide Stray Entries": the channel list is made again once the switch is saved. */
     fun toggleHideStrayEntries() {
         viewModelScope.launch {
@@ -194,6 +202,15 @@ class LiveTvSettingsViewModel @Inject constructor(
     fun setPlaylistCatchupZone(id: String, zone: String) =
         viewModelScope.launch { repository.setPlaylistCatchupZone(id, zone) }
 
+    fun setPlaylistCatchupFormat(id: String, format: String) =
+        viewModelScope.launch { repository.setPlaylistCatchupFormat(id, format) }
+
+    /** "Prefer HLS for Catch-Up" switched on or off; on also lets every playlist try HLS again. */
+    fun setCatchupPreferHls(on: Boolean) = viewModelScope.launch {
+        prefs.updateSettings { it.copy(catchupPreferHls = on) }
+        if (on) repository.forgetLearnedCatchupHls()
+    }
+
     fun setPlaylistLogoSource(id: String, logoSource: String) =
         viewModelScope.launch { repository.setPlaylistLogoSource(id, logoSource) }
     fun setPlaylistEnabled(id: String, enabled: Boolean) = viewModelScope.launch {
@@ -250,8 +267,10 @@ class LiveTvSettingsViewModel @Inject constructor(
 
     /** Readable name for a hidden channel key, even if its playlist is currently disabled. */
     fun channelLabel(key: String): String {
-        repository.channels.value.firstOrNull { it.key == key }?.let { return "${it.number}  ${it.name}" }
-        return key.substringAfterLast('|').substringBefore('#')
+        // A copy spot's hidden entry is labelled by its original channel.
+        val base = com.nuvio.tv.livetv.model.ChannelPlacement.baseKeyOf(key)
+        repository.channels.value.firstOrNull { it.key == base }?.let { return "${it.number}  ${it.name}" }
+        return base.substringAfterLast('|').substringBefore('#')
     }
 
     /** Every group that can go in Quick Channels (see [buildRowGroupOptions]). */

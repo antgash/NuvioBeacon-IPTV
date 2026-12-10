@@ -311,6 +311,11 @@ class HomeLiveRowsViewModel @Inject constructor(
             }.distinctUntilChanged().collect { homeRows.setEmptyLiveRows(it) }
         }
         viewModelScope.launch {
+            // A Sports row lists games from every league: their saved scores are wanted now.
+            rows.first { list -> list.any { it.kind == HomeLiveRow.KIND_SPORTS } }
+            sportsRepo.wantAllSavedScores()
+        }
+        viewModelScope.launch {
             // Nothing to do until a row is added.
             rows.first { list -> list.any { it.kind == HomeLiveRow.KIND_CHANNELS } }
             repository.ensureLoaded()
@@ -339,7 +344,8 @@ class HomeLiveRowsViewModel @Inject constructor(
                 repository.channels.value.firstOrNull { c -> c.key == it.channelKey }?.sourceId == channel.sourceId
         }?.let { rec ->
             if (playback.playingChannel?.key != channel.key) {
-                com.nuvio.tv.livetv.record.LiveTvNotice.show(
+                com.nuvio.tv.livetv.record.LiveTvNotice.showOnce(
+                    "rec-connection:${rec.id}",
                     "Recording \"${rec.title}\" is using a connection to this provider. If this channel doesn't play, your account may allow only one at a time."
                 )
             }

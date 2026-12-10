@@ -60,8 +60,10 @@ internal fun homeRowChannelSelections(
 internal fun rowUser(u: LiveUserState): LiveUserState = LiveUserState(
     hiddenChannels = u.hiddenChannels, hiddenGroups = u.hiddenGroups, hiddenPlaylists = u.hiddenPlaylists,
     favorites = u.favorites, recent = u.recent, lockedGroups = u.lockedGroups,
-    customGroups = u.customGroups, channelOrder = u.channelOrder,
-    channelCopies = u.channelCopies, groupOrder = u.groupOrder
+    customGroups = u.customGroups, channelOrder = u.channelOrder, ownOrderLists = u.ownOrderLists,
+    channelCopies = u.channelCopies, groupOrder = u.groupOrder,
+    // A copy spot's own rename/number/logo, applied when its row is built.
+    channelNames = u.channelNames, channelNumbers = u.channelNumbers, channelLogos = u.channelLogos
 )
 
 // buildUi / parental reads, plus every setting consumed by homeRow or its prefetcher.
