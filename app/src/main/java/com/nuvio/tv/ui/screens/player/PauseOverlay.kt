@@ -67,6 +67,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.util.contentTextDirection
+import com.nuvio.tv.ui.util.toAbsoluteAlignment
 import com.nuvio.tv.ui.util.localizeEpisodeTitle
 
 @Composable
@@ -187,12 +188,16 @@ private fun PauseMetadataView(
             if (!logo.isNullOrBlank()) {
                 var logoFailed by remember(logo) { mutableStateOf(false) }
                 if (!logoFailed) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
+                    val context = LocalContext.current
+                    val logoRequest = remember(context, logo) {
+                        ImageRequest.Builder(context)
                             .data(logo)
                             .memoryCacheKey(logo)
                             .crossfade(true)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = logoRequest,
                         contentDescription = title,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.BottomStart,
@@ -223,11 +228,14 @@ private fun PauseMetadataView(
 
             if (!episodeTitle.isNullOrBlank()) {
                 val context = LocalContext.current
+                val episodeName = episodeTitle.localizeEpisodeTitle(context)
                 AutoScrollLine(
-                    text = episodeTitle.localizeEpisodeTitle(context),
-                    style = MaterialTheme.typography.titleLarge,
+                    text = episodeName,
+                    style = MaterialTheme.typography.titleLarge.copy(textDirection = episodeName.contentTextDirection()),
                     color = Color.White,
-                    modifier = Modifier.padding(top = NuvioTheme.spacing.md)
+                    modifier = Modifier
+                        .align(episodeName.contentTextDirection().toAbsoluteAlignment())
+                        .padding(top = NuvioTheme.spacing.md)
                 )
             }
 
@@ -498,11 +506,15 @@ private fun CastDetailView(
             verticalAlignment = Alignment.Top
         ) {
             if (!member.photo.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
+                val context = LocalContext.current
+                val photoRequest = remember(context, member.photo) {
+                    ImageRequest.Builder(context)
                         .data(member.photo)
                         .crossfade(true)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = photoRequest,
                     contentDescription = member.name,
                     modifier = Modifier
                         .size(width = 160.dp, height = 240.dp)

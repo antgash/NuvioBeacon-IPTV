@@ -54,10 +54,49 @@ class LiveTvMenuProfilePreferencesTest {
         every { VpnBackup.restoreSetup(any<Context>(), any<String>()) } just Runs
     }
 
+    @Test
+    fun sportsOnlySyncAndHistory() = runTest {
+        val source = com.nuvio.tv.livetv.model.PlaylistSource("evt", "Events", "https://example.invalid/events", sportsOnly = true)
+        preferences.updatePlaylists { listOf(source) }
+        assertTrue(preferences.currentPlaylists().single().sportsOnly)
+        preferences.recordWatched("main|abc|ABC")
+        preferences.recordWatched("evt|espn|ESPN")
+        assertEquals("main|abc|ABC", preferences.userState.first().lastChannelKey)
+        val saved = preferences.exportForSync()
+        assertTrue(org.json.JSONArray(saved.getJSONObject("playlists").getString("v")).getJSONObject(0).getBoolean("sportsOnly"))
+        preferences.updatePlaylists { listOf(source.copy(sportsOnly = false)) }
+        assertFalse(preferences.currentPlaylists().single().sportsOnly)
+        preferences.importFromSync(saved)
+        assertTrue(preferences.currentPlaylists().single().sportsOnly)
+    }
+
     @After
     fun tearDown() {
         unmockkStatic(VpnBackup::class)
         tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun `new profiles do not inherit opt in media pages but deliberate copies carry them`() = runTest {
+        val defaults = preferences.currentSettings()
+        assertFalse(defaults.musicEnabled)
+        assertFalse(defaults.videosEnabled)
+        assertTrue(defaults.musicWhileBrowsing)
+        preferences.updateSettings { it.copy(musicEnabled = true, videosEnabled = true, musicWhileBrowsing = false) }
+        activeProfile.value = 2
+        assertFalse(preferences.currentSettings().videosEnabled)
+        assertFalse(preferences.currentSettings().musicEnabled)
+        preferences.updateSettings { it.copy(musicEnabled = true) }
+        assertTrue(preferences.currentSettings().musicEnabled)
+        assertFalse(preferences.currentSettings().videosEnabled)
+        preferences.copyProfileChoices(sourceId = 1, targetId = 2)
+        val copied = preferences.currentSettings()
+        assertTrue(copied.videosEnabled)
+        assertTrue(copied.musicEnabled)
+        assertFalse(copied.musicWhileBrowsing)
+        activeProfile.value = 3
+        assertFalse(preferences.currentSettings().musicEnabled)
+        assertFalse(preferences.currentSettings().videosEnabled)
     }
 
     @Test
