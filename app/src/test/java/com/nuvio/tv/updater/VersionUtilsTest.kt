@@ -47,4 +47,11 @@ class VersionUtilsTest {
         assertFalse(VersionUtils.isRemoteNewer("1.1.0-test.441000+beta.10", "1.1.0-test.441001+beta.9"))
         assertTrue(VersionUtils.isRemoteNewer("1.1.0-test.99999+beta.9", "1.1.0-test.9999+beta.9"))
     }
+
+    @Test
+    fun `first stable beacon build updates the beta-based ones`() {
+        assertTrue(VersionUtils.isRemoteNewer("1.2.0+beacon.1", "1.2.0-beta.6.2+beacon.3", 10_850_203))
+        assertTrue(VersionUtils.isRemoteNewer("1.2.1+beacon.1", "1.2.0+beacon.4", 102_000_004))
+        assertFalse(VersionUtils.isRemoteNewer("1.2.0-beta.6.2+beacon.3", "1.2.0+beacon.1", 102_000_001))
+    }
 }
