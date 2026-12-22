@@ -666,7 +666,7 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
             if (chosenByLauncher) {
                 splashTriggered = true
                 hasSelectedProfileThisSession = true   // runs once: chosenByLauncher needs it false
-                if (authManager.authState.value is AuthState.FullAccount) startupSyncService.requestSyncNow()
+                if (authManager.authState.value is AuthState.FullAccount) startupSyncService.get().requestSyncNow()
             }
 
             // A launcher asked for the profile picker (e.g. for a PIN-protected profile).
