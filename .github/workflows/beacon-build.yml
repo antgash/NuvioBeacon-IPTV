@@ -1,9 +1,10 @@
 name: Build Nuvio Beacon + IPTV
 
-# Follows Nuvio + IPTV's releases (homelessbrian/NuvioPlusIPTV). For each new one it merges their release
+# Follows Nuvio + IPTV's stable releases (homelessbrian/NuvioPlusIPTV); their betas are never built (Anthony,
+# Dec 21 2026). For each new stable release it merges their release
 # into this repo's `main` (which holds our beacon changes on top of their code), builds signed APKs and
 # publishes them here, where the app's built-in updater and beacon look. Release name:
-# "<their version>+beacon.<n>", for example 1.2.0-beta.4.3+beacon.1.
+# "<their version>+beacon.<n>", for example 1.2.0+beacon.1.
 #
 # A push to any other branch only checks that it builds (debug-signed APKs kept as a workflow artifact).
 on:
@@ -48,16 +49,17 @@ jobs:
             echo 'targets=[{"tag":"","version":"","n":0,"check":true}]' >> "$GITHUB_OUTPUT"; exit 0
           fi
           MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          gh api "repos/$UPSTREAM/releases?per_page=30" > upstream.json
+          gh api "repos/$UPSTREAM/releases?per_page=100" > upstream.json
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > ours.json
           MAIN_SHA=$MAIN_SHA python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, re
-          # Their release tags look like 1.2.0-beta.4.3 or 1.2.1-livetv.2; "downloader" is a fixed link, not a version.
-          ok = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
-          up = [r for r in json.load(open("upstream.json")) if not r["draft"] and ok.match(r["tag_name"])]
+          # Stable only: their stable tags are plain versions (1.2.0); betas are pre-releases tagged
+          # test-1.2.1-beta.1 (before 1.2.0: 1.2.0-beta.6.2). "downloader" is a fixed link, not a version.
+          ok = re.compile(r"^\d+\.\d+\.\d+$")
+          up = [r for r in json.load(open("upstream.json")) if not r["draft"] and not r["prerelease"] and ok.match(r["tag_name"])]
           if not up:
               print("targets=[]"); raise SystemExit
-          tag = max(up, key=lambda r: r["published_at"])["tag_name"]
+          tag = max((r["tag_name"] for r in up), key=lambda t: tuple(map(int, t.split("."))))
           ours = json.load(open("ours.json"))
           mine = [o for o in ours if o["tag_name"].startswith(tag + "+beacon.")]
           nums = [int(o["tag_name"].rsplit(".", 1)[1]) for o in mine if o["tag_name"].rsplit(".", 1)[1].isdigit()]
@@ -196,20 +198,17 @@ jobs:
             git -C "$RUNNER_TEMP/keyrepo" commit -q -m "Signing key for releases (locked with the BEACON_KEYSTORE_PASSWORD secret)"
             git -C "$RUNNER_TEMP/keyrepo" push -q origin HEAD:main
           fi
-          # Version code: Nuvio's code x 10000 + their fork build x 100 + ours, so every build upgrades the last.
-          UP_CODE=$(grep -m1 -oP '^\s*versionCode = \K\d+' app/build.gradle.kts)
-          BASE=$(grep -m1 -oP '^\s*versionName = "\K[^"]+' app/build.gradle.kts)
+          # Version code from their version (1.2.0 -> 102000000) + our build number, the same scale their own
+          # stable releases use, so every build upgrades the last, including the older beta-based ones.
           TAG="${{ matrix.target.tag }}"
-          THEIRS=0
-          if [[ "$TAG" == "$BASE."* ]]; then THEIRS="${TAG#"$BASE."}"; elif [[ "$TAG" =~ -livetv\.([0-9]+)$ ]]; then THEIRS="${BASH_REMATCH[1]}"; fi
-          [[ "$THEIRS" =~ ^[0-9]+$ ]] || THEIRS=0
+          IFS=. read -r MAJOR MINOR PATCH <<< "$TAG"
           {
             echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/beacon.jks"
             echo "NUVIO_RELEASE_KEY_ALIAS=beacon"
             echo "NUVIO_RELEASE_KEY_PASSWORD=$KEYSTORE_PASSWORD"
             echo "NUVIO_RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
             echo "BEACON_VERSION_NAME=${{ matrix.target.version }}"
-            echo "BEACON_VERSION_CODE=$(( UP_CODE * 10000 + THEIRS * 100 + ${{ matrix.target.n }} ))"
+            echo "BEACON_VERSION_CODE=$(( MAJOR * 100000000 + MINOR * 1000000 + PATCH * 1000 + ${{ matrix.target.n }} ))"
             echo "BEACON_UPDATE_REPO=$GITHUB_REPOSITORY"
           } >> "$GITHUB_ENV"
 
