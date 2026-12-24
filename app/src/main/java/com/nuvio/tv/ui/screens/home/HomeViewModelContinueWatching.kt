@@ -2095,7 +2095,7 @@ private suspend fun HomeViewModel.buildNextUpItem(
     }
     val seedMeta = resolveMetaForProgress(progress, cwMetaCache, debug)
 
-    val name = progress.name.trim().takeIf { it.isNotEmpty() }
+    val name = com.nuvio.tv.core.sync.androidtv.realTitleOrNull(progress.name, progress.contentId)
         ?: seedMeta?.name
         ?: progress.contentId
     val releaseState = resolveNextUpReleaseState(
